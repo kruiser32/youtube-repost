@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Repost (osobni seznam)
 // @namespace    local.youtube.repost
-// @version      1.6
+// @version      1.7
 // @description  Repost s animaci, profilovkou a volitelne skupinou kamaradu
 // @updateURL    https://raw.githubusercontent.com/kruiser32/youtube-repost/main/youtube-repost.user.js
 // @downloadURL  https://raw.githubusercontent.com/kruiser32/youtube-repost/main/youtube-repost.user.js
@@ -52,7 +52,48 @@
     const node = document.createElement(tag);
     if (text) node.textContent = text;
     if (css) node.style.cssText = css;
+    if (tag === 'button' || (tag === 'a' && css && css.includes('border-radius:20px'))) node.className = 'yr-btn';
     return node;
+  }
+
+  // ---- animace (vypnou se, kdyz ma zarizeni omezeny pohyb) ----
+  const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const EASE = 'cubic-bezier(.22,1,.36,1)';
+  const SPRING = 'cubic-bezier(.34,1.56,.64,1)';
+  const style = el('style', `
+    @media (prefers-reduced-motion: no-preference) {
+      .yr-btn{transition:scale .3s ${SPRING},filter .2s,box-shadow .3s;animation:yr-pop .5s ${SPRING} backwards}
+      .yr-btn:hover{scale:1.08;filter:brightness(1.15);box-shadow:0 6px 20px #0007}
+      .yr-btn:active{scale:.9}
+      .yr-panel{animation:yr-open .35s ${EASE} backwards}
+      .yr-who{animation:yr-left .45s ${SPRING} backwards}
+      .yr-row{transition:translate .25s ${EASE},opacity .2s}
+      .yr-row:hover{translate:4px 0}
+      .yr-panel input{transition:box-shadow .25s,scale .25s ${EASE}}
+      .yr-panel input:focus{box-shadow:0 0 0 3px #c00;scale:1.02}
+      .yr-panel details[open]>:not(summary){animation:yr-up .35s ${EASE} backwards}
+    }
+    @keyframes yr-pop{from{opacity:0;scale:.4}}
+    @keyframes yr-open{from{opacity:0;scale:.85;translate:0 14px}}
+    @keyframes yr-left{from{opacity:0;translate:-40px 0}}
+    @keyframes yr-up{from{opacity:0;translate:0 10px}}
+  `);
+
+  // Plynule zmizeni prvku
+  function leave(node, done) {
+    if (calm()) return done();
+    node.animate([{ opacity: 1, scale: '1', translate: '0 0' }, { opacity: 0, scale: '.85', translate: '0 12px' }], { duration: 220, easing: 'ease-in', fill: 'forwards' }).onfinish = done;
+  }
+
+  let panelOpen = false;
+  function setPanel(open) {
+    panelOpen = open;
+    panel.getAnimations().forEach((a) => a.cancel());
+    if (!open) return leave(panel, () => { panel.style.display = 'none'; panel.getAnimations().forEach((a) => a.cancel()); });
+    panel.style.display = 'block';
+    if (calm()) return;
+    panel.animate([{ opacity: 0, scale: '.85', translate: '0 14px' }, { opacity: 1, scale: '1', translate: '0 0' }], { duration: 320, easing: EASE });
+    [...panel.children].forEach((c, i) => c.animate([{ opacity: 0, translate: '0 12px' }, { opacity: 1, translate: '0 0' }], { duration: 300, delay: 60 + i * 40, easing: EASE, fill: 'backwards' }));
   }
 
   function avatar(person, size) {
@@ -72,7 +113,7 @@
   const listBtn = el('button', '📋', btnCss + 'background:#333;');
   const panel = el('div', '', 'position:fixed;right:12px;bottom:135px;z-index:999999;width:min(320px,90vw);max-height:55vh;overflow:auto;background:#212121;color:#fff;border-radius:12px;padding:12px;font:14px sans-serif;display:none;');
   const who = el('div', '', 'position:fixed;left:12px;bottom:80px;z-index:999998;max-width:60vw;display:none;align-items:center;gap:6px;background:#212121ee;color:#fff;border-radius:99px;padding:5px 12px 5px 6px;font:600 13px sans-serif;');
-  const VERSION = '1.6';
+  const VERSION = '1.7';
   const UPDATE_URL = 'https://raw.githubusercontent.com/kruiser32/youtube-repost/main/youtube-repost.user.js';
   const newer = (a, b) => a.localeCompare(b, undefined, { numeric: true }) > 0;
 
@@ -106,10 +147,11 @@
     yes.target = '_blank';
     yes.rel = 'noopener';
     const no = el('button', 'Ne', btnCss + 'background:#444;margin:0 6px;');
-    yes.onclick = () => box.remove();
-    no.onclick = () => { write('repostSkip', latest); box.remove(); };
+    yes.onclick = () => leave(box, () => box.remove());
+    no.onclick = () => { write('repostSkip', latest); leave(box, () => box.remove()); };
     box.append(el('div', 'Je nová verze ' + latest + '. Aktualizovat?', 'margin-bottom:12px;'), yes, no);
     document.body.append(box);
+    if (!calm()) box.animate([{ opacity: 0, scale: '.6', translate: '0 -30px' }, { opacity: 1, scale: '1', translate: '0 0' }], { duration: 500, easing: SPRING });
   }
 
   const gearBtn = el('button', '⚙️', btnCss + 'background:#333;');
@@ -118,12 +160,19 @@
     const check = el('button', 'Updates', btnCss + 'background:#c00;');
     check.onclick = () => checkUpdate(true);
     const reset = el('button', 'Vrátit ikony dolů', btnCss + 'background:#444;');
-    reset.onclick = () => { delete cfg.pos; saveCfg(); placeBar(); };
-    const open = panel.dataset.view !== 'settings' || panel.style.display === 'none';
+    reset.onclick = () => {
+      const from = bar.getBoundingClientRect();
+      delete cfg.pos;
+      saveCfg();
+      placeBar();
+      const to = bar.getBoundingClientRect();
+      if (!calm()) bar.animate([{ translate: from.left - to.left + 'px ' + (from.top - to.top) + 'px' }, { translate: '0 0' }], { duration: 500, easing: EASE });
+    };
+    const open = panel.dataset.view !== 'settings' || !panelOpen;
     panel.replaceChildren(el('div', 'Settings', 'font-weight:700;margin-bottom:8px;'), el('div', 'Your version: ' + VERSION, 'margin-bottom:10px;'), check,
       el('div', 'Ikony přesuneš tak, že podržíš ⚙️ a potáhneš.', 'margin:10px 0;opacity:.8;'), reset);
     panel.dataset.view = 'settings';
-    panel.style.display = open ? 'block' : 'none';
+    setPanel(open);
     placeBar();
   };
   makeDraggable(gearBtn);
@@ -181,9 +230,16 @@
     const to = index + step;
     if (to < 0 || to >= list.length) return;
     [list[index], list[to]] = [list[to], list[index]];
+    const tops = () => new Map([...panel.querySelectorAll('[data-mine]')].map((n) => [n.dataset.id, n.getBoundingClientRect().top]));
+    const before = tops();
     write('myReposts', list);
     render();
     placeBar();
+    if (calm()) return;
+    panel.querySelectorAll('[data-mine]').forEach((n) => {
+      const dy = before.get(n.dataset.id) - n.getBoundingClientRect().top;
+      if (dy) n.animate([{ translate: '0 ' + dy + 'px' }, { translate: '0 0' }], { duration: 380, easing: EASE });
+    });
   }
 
   function arrows(index, count) {
@@ -217,7 +273,10 @@
     const id = videoId();
     repostBtn.style.display = id ? '' : 'none';
     const text = load().some((v) => v.id === id) ? '✅ Repostnuto' : '🔁 Repost';
-    if (repostBtn.textContent !== text) repostBtn.textContent = text;
+    if (repostBtn.textContent !== text) {
+      repostBtn.textContent = text;
+      if (!calm()) repostBtn.animate([{ scale: '.7' }, { scale: '1.15' }, { scale: '1' }], { duration: 420, easing: EASE });
+    }
     showWho();
   }
 
@@ -243,11 +302,14 @@
   function notify(text) {
     const note = el('div', text, 'position:fixed;top:70px;left:50%;transform:translateX(-50%);z-index:1000001;max-width:90vw;background:#fff;color:#111;border-radius:14px;padding:12px 18px;font:700 14px sans-serif;box-shadow:0 8px 30px #0008;');
     document.body.append(note);
-    setTimeout(() => note.remove(), 5000);
+    if (!calm()) note.animate([{ opacity: 0, translate: '0 -40px', scale: '.8' }, { opacity: 1, translate: '0 0', scale: '1' }], { duration: 450, easing: SPRING });
+    setTimeout(() => leave(note, () => note.remove()), 5000);
   }
 
   function row(v, extra) {
     const r = el('div', '', 'display:flex;gap:8px;margin-bottom:8px;align-items:center;');
+    r.className = 'yr-row';
+    r.dataset.id = v.id;
     const link = el('a', String(v.title || v.id), 'flex:1;color:#8ab4f8;');
     link.href = 'https://www.youtube.com/watch?v=' + encodeURIComponent(v.id);
     r.append(link);
@@ -271,6 +333,7 @@
     if (!list.length) panel.append(el('div', 'Zatím nic.'));
     list.forEach((v, i) => {
       const r = row(v);
+      r.dataset.mine = '1';
       r.append(arrows(i, list.length));
       panel.append(r);
     });
@@ -372,10 +435,10 @@
   };
 
   listBtn.onclick = () => {
-    const open = panel.style.display === 'none' || panel.dataset.view === 'settings';
+    const open = !panelOpen || panel.dataset.view === 'settings';
     panel.dataset.view = 'list';
     if (open) render();
-    panel.style.display = open ? 'block' : 'none';
+    setPanel(open);
     placeBar();
   };
 
@@ -401,7 +464,9 @@
     if (own && own.src.startsWith('https://') && cfg.avatar !== own.src) { cfg.avatar = own.src; saveCfg(); }
   }
 
-  document.body.append(bar, panel, who);
+  panel.className = 'yr-panel';
+  who.className = 'yr-who';
+  document.body.append(style, bar, panel, who);
   update();
   placeBar();
   addEventListener('resize', placeBar);
