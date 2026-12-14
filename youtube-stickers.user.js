@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Samolepky
 // @namespace    local.youtube.stickers
-// @version      1.0
+// @version      1.1
 // @description  Panacek u loga YouTube (jen u tebe v prohlizeci)
 // @updateURL    https://raw.githubusercontent.com/kruiser32/youtube-repost/main/youtube-stickers.user.js
 // @downloadURL  https://raw.githubusercontent.com/kruiser32/youtube-repost/main/youtube-stickers.user.js
@@ -13,7 +13,7 @@
 
 (function () {
   'use strict';
-  const VERSION = '1.0';
+  const VERSION = '1.1';
   const UPDATE_URL = 'https://raw.githubusercontent.com/kruiser32/youtube-repost/main/youtube-stickers.user.js';
   const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) || d; } catch (e) { return d; } };
   const write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } };
@@ -48,6 +48,11 @@
     { id: 'shroom', name: 'Houbička Toni', color: '#e0a86b', extra: (h) => { shape('rect', { x: 17, y: 22, width: 26, height: 19, rx: 8, fill: '#ffe3c2' }, h); shape('path', { d: 'M8 26 a22 20 0 0 1 44 0 z', fill: '#e5484d' }, h); shape('circle', { cx: 20, cy: 17, r: 3, fill: '#fff' }, h); shape('circle', { cx: 37, cy: 13, r: 4, fill: '#fff' }, h); } },
   ];
 
+  function swing(node, frames, duration, origin) {
+    node.style.transformOrigin = origin;
+    node.animate(frames, { duration, iterations: Infinity, direction: 'alternate', easing: 'ease-in-out' });
+  }
+
   function move(node, frames, duration, origin) {
     node.style.transformBox = 'view-box';
     node.style.transformOrigin = origin;
@@ -56,12 +61,30 @@
 
   function figure(id, size, moving) {
     if (id === 'own' && cfg.image.startsWith('data:image/')) {
-      const img = document.createElement('img');
-      img.src = cfg.image;
-      img.alt = '';
-      img.style.cssText = 'width:' + size + 'px;height:' + size + 'px;object-fit:contain;';
-      if (moving) move(img, [{ transform: 'rotate(-10deg)' }, { transform: 'rotate(10deg)' }], 420, '50% 100%');
-      return img;
+      const ratio = cfg.ratio || 1;
+      const w = ratio > 1 ? size * 1.2 : size * 1.2 * ratio;
+      const h = ratio > 1 ? (size * 1.2) / ratio : size * 1.2;
+      const box = el('div', '', 'position:relative;margin:0 auto;width:' + w + 'px;height:' + h + 'px;');
+      const neck = (cfg.neck || 0.4) * 100;
+      const hips = Math.max(neck + 5, (cfg.hips || 0.72) * 100);
+      const part = (top, right, bottom, left) => {
+        const img = document.createElement('img');
+        img.src = cfg.image;
+        img.alt = '';
+        img.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;clip-path:inset(' + top + '% ' + right + '% ' + bottom + '% ' + left + '%);';
+        box.append(img);
+        return img;
+      };
+      const leftLeg = part(hips - 2, 50, 0, 0);
+      const rightLeg = part(hips - 2, 0, 0, 50);
+      part(neck - 2, 0, 100 - hips, 0);
+      const head = part(0, 0, 100 - neck, 0);
+      if (moving) {
+        swing(head, [{ transform: 'rotate(-9deg)' }, { transform: 'rotate(9deg)' }], 420, '50% ' + neck + '%');
+        swing(leftLeg, [{ transform: 'rotate(16deg)' }, { transform: 'rotate(-6deg)' }], 420, '42% ' + hips + '%');
+        swing(rightLeg, [{ transform: 'rotate(6deg)' }, { transform: 'rotate(-16deg)' }], 420, '58% ' + hips + '%');
+      }
+      return box;
     }
     const c = CHARS.find((x) => x.id === id) || CHARS[0];
     const svg = document.createElementNS(NS, 'svg');
@@ -106,20 +129,67 @@
     }
   }
 
+  // Jednobarevne pozadi (napr. bile) smaze od okraju
+  function removeBackground(d, w, h) {
+    for (let i = 3; i < d.length; i += 4) if (d[i] < 250) return; // uz je pruhledne (PNG)
+    const bg = [d[0], d[1], d[2]];
+    const same = (p) => Math.abs(d[p * 4] - bg[0]) + Math.abs(d[p * 4 + 1] - bg[1]) + Math.abs(d[p * 4 + 2] - bg[2]) < 40;
+    const todo = [];
+    for (let x = 0; x < w; x++) todo.push(x, (h - 1) * w + x);
+    for (let y = 0; y < h; y++) todo.push(y * w, y * w + w - 1);
+    while (todo.length) {
+      const p = todo.pop();
+      if (!d[p * 4 + 3] || !same(p)) continue;
+      d[p * 4 + 3] = 0;
+      if (p % w) todo.push(p - 1);
+      if (p % w < w - 1) todo.push(p + 1);
+      if (p >= w) todo.push(p - w);
+      if (p < w * (h - 1)) todo.push(p + w);
+    }
+  }
+
+  // Odrizne prazdne okraje a odhadne krk jako nejuzsi misto mezi hlavou a telem
+  function analyse(img) {
+    const k = Math.min(1, 200 / Math.max(img.width, img.height));
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(img.width * k));
+    c.height = Math.max(1, Math.round(img.height * k));
+    const ctx = c.getContext('2d');
+    ctx.drawImage(img, 0, 0, c.width, c.height);
+    const data = ctx.getImageData(0, 0, c.width, c.height);
+    removeBackground(data.data, c.width, c.height);
+    ctx.putImageData(data, 0, 0);
+    let x0 = c.width, x1 = -1, y0 = c.height, y1 = -1;
+    const rows = new Array(c.height).fill(0);
+    for (let y = 0; y < c.height; y++) {
+      for (let x = 0; x < c.width; x++) {
+        if (data.data[(y * c.width + x) * 4 + 3] < 30) continue;
+        rows[y]++;
+        x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+      }
+    }
+    if (x1 < 0) return null;
+    const out = document.createElement('canvas');
+    out.width = x1 - x0 + 1;
+    out.height = y1 - y0 + 1;
+    out.getContext('2d').drawImage(c, x0, y0, out.width, out.height, 0, 0, out.width, out.height);
+    let neck = 0.45, best = Infinity;
+    for (let y = y0 + Math.round(out.height * 0.25); y < y0 + out.height * 0.6; y++) {
+      if (rows[y] < best) { best = rows[y]; neck = (y - y0) / out.height; }
+    }
+    return { image: out.toDataURL('image/png'), ratio: out.width / out.height, neck, hips: Math.max(0.72, neck + 0.12) };
+  }
+
   function upload(file) {
     const reader = new FileReader();
     reader.onload = () => {
       const img = new Image();
       img.onload = () => {
-        const k = Math.min(1, 128 / Math.max(img.width, img.height));
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.max(1, Math.round(img.width * k));
-        canvas.height = Math.max(1, Math.round(img.height * k));
-        canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
-        cfg.image = canvas.toDataURL('image/png');
-        cfg.active = 'own';
+        const found = analyse(img);
+        if (!found) return notify('V obrázku nic nevidím.');
+        Object.assign(cfg, found, { active: 'own' });
         if (!save()) return notify('Obrázek se nevešel do paměti.');
-        draw(); listView(); notify('Obrázek přidán ✅');
+        draw(); listView(); notify('Obrázek přidán ✅ Krk a nohy můžeš doladit.');
       };
       img.onerror = () => notify('Tohle není obrázek.');
       img.src = reader.result;
@@ -239,11 +309,23 @@
     none.onclick = () => { cfg.active = 'none'; save(); draw(); listView(); };
     const file = el('input', '', 'display:none;');
     file.type = 'file';
-    file.accept = 'image/*';
+    file.accept = 'image/png,image/*';
     file.onchange = () => { if (file.files[0]) upload(file.files[0]); };
     const own = el('button', '＋ Vlastní obrázek', wide + 'text-align:center;', 'menic-btn');
     own.onclick = () => file.click();
-    panel.replaceChildren(title('Samolepky'), toggle, grid, none, own, file);
+    const slider = (label, key, min, max) => {
+      const wrap = el('label', label, 'display:block;margin-bottom:8px;');
+      const range = el('input', '', 'width:100%;');
+      range.type = 'range';
+      range.min = min;
+      range.max = max;
+      range.value = Math.round((cfg[key] || 0.5) * 100);
+      range.oninput = () => { cfg[key] = range.value / 100; save(); draw(); };
+      wrap.append(range);
+      return wrap;
+    };
+    const tune = cfg.active === 'own' ? [slider('Kde končí hlava', 'neck', 15, 70), slider('Kde začínají nohy', 'hips', 40, 92)] : [];
+    panel.replaceChildren(title('Samolepky'), toggle, grid, ...tune, none, own, file);
   }
 
   const newer = (a, b) => a.localeCompare(b, undefined, { numeric: true }) > 0;
