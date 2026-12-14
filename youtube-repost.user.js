@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Repost (osobni seznam)
 // @namespace    local.youtube.repost
-// @version      1.5
+// @version      1.6
 // @description  Repost s animaci, profilovkou a volitelne skupinou kamaradu
 // @updateURL    https://raw.githubusercontent.com/kruiser32/youtube-repost/main/youtube-repost.user.js
 // @downloadURL  https://raw.githubusercontent.com/kruiser32/youtube-repost/main/youtube-repost.user.js
@@ -72,7 +72,7 @@
   const listBtn = el('button', '📋', btnCss + 'background:#333;');
   const panel = el('div', '', 'position:fixed;right:12px;bottom:135px;z-index:999999;width:min(320px,90vw);max-height:55vh;overflow:auto;background:#212121;color:#fff;border-radius:12px;padding:12px;font:14px sans-serif;display:none;');
   const who = el('div', '', 'position:fixed;left:12px;bottom:80px;z-index:999998;max-width:60vw;display:none;align-items:center;gap:6px;background:#212121ee;color:#fff;border-radius:99px;padding:5px 12px 5px 6px;font:600 13px sans-serif;');
-  const VERSION = '1.5';
+  const VERSION = '1.6';
   const UPDATE_URL = 'https://raw.githubusercontent.com/kruiser32/youtube-repost/main/youtube-repost.user.js';
   const newer = (a, b) => a.localeCompare(b, undefined, { numeric: true }) > 0;
 
@@ -117,11 +117,87 @@
   gearBtn.onclick = () => {
     const check = el('button', 'Updates', btnCss + 'background:#c00;');
     check.onclick = () => checkUpdate(true);
+    const reset = el('button', 'Vrátit ikony dolů', btnCss + 'background:#444;');
+    reset.onclick = () => { delete cfg.pos; saveCfg(); placeBar(); };
     const open = panel.dataset.view !== 'settings' || panel.style.display === 'none';
-    panel.replaceChildren(el('div', 'Settings', 'font-weight:700;margin-bottom:8px;'), el('div', 'Your version: ' + VERSION, 'margin-bottom:10px;'), check);
+    panel.replaceChildren(el('div', 'Settings', 'font-weight:700;margin-bottom:8px;'), el('div', 'Your version: ' + VERSION, 'margin-bottom:10px;'), check,
+      el('div', 'Ikony přesuneš tak, že podržíš ⚙️ a potáhneš.', 'margin:10px 0;opacity:.8;'), reset);
     panel.dataset.view = 'settings';
     panel.style.display = open ? 'block' : 'none';
+    placeBar();
   };
+  makeDraggable(gearBtn);
+
+  // Ikony se daji pretahnout kamkoli: podrz ozubene kolo a tahni
+  function placeBar() {
+    if (cfg.pos) {
+      const x = Math.max(4, Math.min(cfg.pos.x * innerWidth, innerWidth - bar.offsetWidth - 4));
+      const y = Math.max(4, Math.min(cfg.pos.y * innerHeight, innerHeight - bar.offsetHeight - 4));
+      Object.assign(bar.style, { left: x + 'px', top: y + 'px', right: 'auto', bottom: 'auto' });
+    } else {
+      Object.assign(bar.style, { left: 'auto', top: 'auto', right: '12px', bottom: '80px' });
+    }
+    // Okno se otevre pod ikonami, kdyz jsou nahore, jinak nad nimi
+    const r = bar.getBoundingClientRect();
+    const top = r.top < innerHeight / 2;
+    Object.assign(panel.style, {
+      top: top ? r.bottom + 8 + 'px' : 'auto',
+      bottom: top ? 'auto' : innerHeight - r.top + 8 + 'px',
+      right: 'auto',
+      left: Math.max(4, Math.min(r.right - panel.offsetWidth, innerWidth - panel.offsetWidth - 4)) + 'px',
+      maxHeight: Math.max(120, (top ? innerHeight - r.bottom : r.top) - 16) + 'px',
+    });
+  }
+
+  function makeDraggable(handle) {
+    let start = null;
+    let moved = false;
+    handle.style.touchAction = 'none';
+    handle.addEventListener('pointerdown', (e) => {
+      const r = bar.getBoundingClientRect();
+      start = { x: e.clientX, y: e.clientY, left: r.left, top: r.top };
+      moved = false;
+      handle.setPointerCapture(e.pointerId);
+    });
+    handle.addEventListener('pointermove', (e) => {
+      if (!start) return;
+      const dx = e.clientX - start.x;
+      const dy = e.clientY - start.y;
+      if (!moved && Math.hypot(dx, dy) < 8) return;
+      moved = true;
+      cfg.pos = { x: (start.left + dx) / innerWidth, y: (start.top + dy) / innerHeight };
+      placeBar();
+    });
+    const end = () => { if (start && moved) saveCfg(); start = null; };
+    handle.addEventListener('pointerup', end);
+    handle.addEventListener('pointercancel', end);
+    // Po pretazeni uz neotevirat nastaveni
+    handle.addEventListener('click', (e) => { if (moved) { e.stopImmediatePropagation(); moved = false; } }, true);
+  }
+
+  // Zmena poradi repostu
+  function move(index, step) {
+    const list = load();
+    const to = index + step;
+    if (to < 0 || to >= list.length) return;
+    [list[index], list[to]] = [list[to], list[index]];
+    write('myReposts', list);
+    render();
+    placeBar();
+  }
+
+  function arrows(index, count) {
+    const box = el('div', '', 'display:flex;gap:4px;');
+    [['▲', -1, 'Nahoru'], ['▼', 1, 'Dolů']].forEach(([icon, step, label]) => {
+      const b = el('button', icon, 'background:#444;color:#fff;border:0;border-radius:8px;padding:6px 9px;cursor:pointer;');
+      b.setAttribute('aria-label', label);
+      b.disabled = index + step < 0 || index + step >= count;
+      if (b.disabled) b.style.opacity = '.3';
+      b.onclick = () => move(index, step);
+      box.append(b);
+    });
+    return box;
+  }
 
   // Kdo video repostnul (ty a kamaradi)
   function showWho() {
@@ -193,7 +269,11 @@
     panel.replaceChildren(el('div', 'Moje reposty', 'font-weight:700;margin-bottom:8px;'));
     const list = load();
     if (!list.length) panel.append(el('div', 'Zatím nic.'));
-    list.forEach((v) => panel.append(row(v)));
+    list.forEach((v, i) => {
+      const r = row(v);
+      r.append(arrows(i, list.length));
+      panel.append(r);
+    });
 
     panel.append(el('div', 'Reposty kamarádů', 'font-weight:700;margin:12px 0 8px;'));
     const all = Object.entries(friends).flatMap(([id, users]) => Object.entries(users).filter(([u]) => u !== cfg.id).map(([, r]) => Object.assign({}, r, { id })));
@@ -296,6 +376,7 @@
     panel.dataset.view = 'list';
     if (open) render();
     panel.style.display = open ? 'block' : 'none';
+    placeBar();
   };
 
   // Da Repost vedle tlacitka Sdilet; kdyz ho nenajde, necha ho vpravo dole
@@ -322,6 +403,8 @@
 
   document.body.append(bar, panel, who);
   update();
+  placeBar();
+  addEventListener('resize', placeBar);
   sync();
   checkUpdate(false);
   setInterval(() => { place(); update(); }, 800);
